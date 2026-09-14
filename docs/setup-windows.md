@@ -88,6 +88,8 @@
 - ヘルスチェック `GET http://127.0.0.1:8088/health`
 - 生成 `POST http://127.0.0.1:8088/v1/audio/speech`
 - 中身は `uv run --no-sync python -m irodori_openai_tts --host 127.0.0.1 --port 8088`
+- ⚠️ **Windows の curl で `-d '{...日本語...}'` を直書きすると `400 There was an error parsing the body`**
+  （コードページで化ける）。JSON は UTF-8 ファイルに書いて `--data-binary @req.json` で送る（[実測:黒子]）
 
 ```python
 from openai import OpenAI
@@ -109,12 +111,16 @@ response.stream_to_file("output.wav")
 |---|---|---|
 | 生成時間（モデルロード後） | 約 1.5〜1.7 秒（トークナイズ ~1.3ms / 尺予測 ~245ms / Diffusion ~1080ms / デコード ~107ms / 透かし ~91ms） | [実測:Anti2.0] |
 | VRAM 使用量 | 約 4.5GB / 16GB | [実測:Anti2.0] |
-| API 疎通 | `/v1/audio/speech` から WAV 取得 | [実測:Anti2.0] / [未確認:黒子] |
+| API 疎通 | `/v1/audio/speech` から WAV 取得（48kHz） | [実測:Anti2.0] [実測:黒子] |
+| 起動時間 | `/health` が 200 になるまで ~20 秒（runtime load 23.3s、preload=true） | [実測:黒子] |
+| 生成時間（API 往復） | 初回 2.6 秒 / 2 回目 1.18 秒（4.2 秒の音声、caption 指定・参照音声なし） | [実測:黒子] |
+| VRAM 使用量（黒子） | 待機 3.5GB → 生成後 4.2GB（`nvidia-smi`） | [実測:黒子] |
 
 生成済みファイル（聴取確認用）:
 - `<Dev>\Irodori-TTS\outputs\test_voicedesign.wav`（女性 VoiceDesign）
 - `<Dev>\Irodori-TTS\outputs\test_emoji_emotion.wav`（絵文字タグ `🤭` / `😮‍💨` による感情制御）
-- `<Dev>\Irodori-TTS-Server\test_api_output.wav`（API 経由）
+- `<Dev>\Irodori-TTS-Server\test_api_output.wav`（API 経由・Anti2.0）
+- `<Dev>\Irodori-TTS-Server\test_api_output_kuroko.wav`（API 経由・黒子。`*.wav` は gitignore）
 
 ## 6. MyAE_Dashboard 登録（未実施）
 
