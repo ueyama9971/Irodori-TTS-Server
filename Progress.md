@@ -3,11 +3,11 @@
 |---|---|
 | slug | internal-irodori-tts |
 | 案件 | Irodori-TTS — 音声合成基盤 |
-| 状態 | 🟡 v5 に更新・使う側の追従待ち |
-| 手番 | 使う側（speech-conductor の `caption` 置き換え。higgsfield は済み） |
-| 残り | v5-Small に上げた（2026-12-08）。`irodori.caption` は 400 になったので、speech-conductor は使う側を直すまで止まる（higgsfield の Shorts の囁き声は同日に直した）。PJ-ARIMA は通るが声が変わる |
-| 次の一手 | 使う側の repo で `caption` → `voice_caption` / `style_caption`、絵文字 → タグに置き換え（盤面に各 1 件）。本 repo は `start_server.ps1` を別ターミナルで上げておくだけ |
-| 更新 | 2026-12-08 |
+| 状態 | 🟢 v5 で稼働（使う側も追従済み） |
+| 手番 | 自分（使うときに `start_server.ps1` を上げるだけ） |
+| 残り | v5-Small に上げた（2026-12-08）。speech-conductor（12-09）・higgsfield（12-08）は v5 の API に追従済み。PJ-ARIMA は通るが声が変わる（作り直すとき v4.1 の取りと混ぜない） |
+| 次の一手 | 本 repo は `start_server.ps1` を別ターミナルで上げておくだけ。PJ-ARIMA の契約の無音の実測値は PJ-ARIMA 側で測り直す |
+| 更新 | 2026-12-09 |
 <!-- myae:end -->
 
 # Progress
@@ -26,7 +26,7 @@
 
 1. ~~あしさんが v5 の `ashi` を聴く~~ → 「これでいい」（2026-12-08）
 2. **使う側を v5 に合わせる**（各 repo のセッションで）
-   - speech-conductor: `backends/irodori.py` の `caption` → 参照音声の話者は `style_caption`、`none` は `voice_caption`。`cues.py` の絵文字 → タグ
+   - ~~speech-conductor~~ → 済み（speech-conductor `f72391b`・送るときに `style_caption` / `voice_caption` へ振り分け、cue は v5 のタグに）
    - ~~higgsfield: `scripts/shorts_voice.py`~~ → 済み（higgsfield `ae1e441d`・`<whisper>[breathy, wistful]…</whisper>`＋Voice/Style caption）
    - PJ-ARIMA: 送る項目は通る。作り直すなら v4.1 の取りと混ぜない。契約の無音の実測値（頭 0.4〜0.8 秒）が v5 では約 0.25 秒
 3. 似かたが足りないと感じたら、30 秒以上になるよう録音を足して `voices.json` の `ref_wavs` に並べる（今は不要）
