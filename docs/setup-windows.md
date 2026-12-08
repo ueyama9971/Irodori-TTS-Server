@@ -142,8 +142,9 @@ response.stream_to_file("output.wav")
 
 - **merge**: 両 repo とも衝突は `uv.lock` だけ。upstream 側を採って `uv lock` で再解決。sentencepiece>=0.2.0・Python 3.12 は
   upstream も同じ形になったので、3.1・3.3 の手当ては差分として残らない。Server のローカル参照（3.2）はそのまま
-- **API の破壊的変更**: `irodori.caption`・`cfg_scale_caption`・`max_caption_len` は **400**
+- **API の破壊的変更**: `irodori.caption` は **400**
   （`caption is not supported by Irodori-TTS v5. Use voice_caption ... and style_caption ...`）**[実測:黒子]**。
+  `cfg_scale_caption`・`max_caption_len` も同じく 400 になる（`app.py` の `REMOVED_OPTIONS` を読んだだけ・送ってはいない）。
   声の説明は `voice_caption`（参照音声とは併用不可）、話し方は `style_caption`。絵文字は制御トークンでなくなり、
   `[calm, warm]` のような自由タグと `<whisper>…</whisper>` などのスコープタグに置き換わった
 - **v4 系の重みは読まない。** `.env` で v4.1 に戻すことはできない。戻すときは下の手順
@@ -159,7 +160,8 @@ response.stream_to_file("output.wav")
 | `ashi`・`[calm, warm]` 付き | 200・音声 3.52 秒・往復 3.6 秒 | [実測:黒子] |
 | `none`・`voice_caption`・`<whisper>` | 200・音声 3.60 秒・往復 2.6 秒 | [実測:黒子] |
 | 形式 | `pcm_s16le, 48000, mono`（ffprobe） | [実測:黒子] |
-| 頭と尻の無音 | 頭 約 0.25 秒（v4.1 は 0.4〜0.8 秒）。**尻の無音がほぼ無い**（−45 dB）。読み終わりが切れていないかは耳で未確認 | [実測:黒子] |
+| 頭と尻の無音 | 頭 約 0.25 秒（v4.1 は 0.4〜0.8 秒）。尻は −45 dB 以下が 0.2 秒に満たないが、最後の 50ms は平均 −72 dB まで減衰していて**切れてはいない**（v4.1 の B10 は −78 dB） | [実測:黒子] |
+| WebUI | `uv run --no-sync python gradio_app.py --help` が通る（起動して画面を開くのは未確認） | [実測:黒子] |
 
 ### 戻し方（v4.1 へ）
 

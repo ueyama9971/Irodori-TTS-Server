@@ -24,8 +24,7 @@
 
 ## 次にやること
 
-1. **あしさんが v5 の `ashi` を聴く**（`.scratch/v5-upgrade/v5_ashi.wav`・`v5_ashi_tag.wav`。比較は v4.1 の `outputs_probe_ashi.wav`）。
-   読み終わりが切れていないか（尻の無音がほぼ無い）も耳で見る
+1. **あしさんが v5 の `ashi` を聴く**（`.scratch/v5-upgrade/v5_ashi.wav`・`v5_ashi_tag.wav`。比較は v4.1 の B10 `outputs_probe_ashi.wav`・4.44 秒）
 2. **使う側を v5 に合わせる**（各 repo のセッションで）
    - speech-conductor: `backends/irodori.py` の `caption` → 参照音声の話者は `style_caption`、`none` は `voice_caption`。`cues.py` の絵文字 → タグ
    - higgsfield: `scripts/shorts_voice.py` の `caption` → `voice_caption`、👂 → `<whisper>…</whisper>`
@@ -34,5 +33,5 @@
 
 ## 未解決
 
-- 尻の無音がほぼ無い（−45 dB）。読み終わりが切れているかは耳で未確認
+- 尻の無音は v4.1 より短い（切れてはいない。最後の 50ms は −72 dB）。PJ-ARIMA の `silenceremove` の前提が変わるかは PJ-ARIMA 側で確かめる
 - `test_api_output*.wav`・`outputs_probe_ashi*.wav`・`server_*.log`（2026-09-15 の起動ログ）が repo 直下に転がっている（gitignore 対象・未追跡）
