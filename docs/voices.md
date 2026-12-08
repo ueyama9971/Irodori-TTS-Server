@@ -54,6 +54,7 @@ Windows の curl は日本語 JSON を `-d` 直書きすると 400 になる。�
 - タグを書かないと平板に読みやすい。話し方を付けるなら文頭に `[calm, warm]` のような英語の自由タグ、
   または `irodori.style_caption`。`irodori.caption` は 400 で弾かれる
 - 試し出力: `.scratch/v5-upgrade/v5_ashi.wav`（素）・`v5_ashi_tag.wav`（`[calm, warm]` 付き）
+- **あしさん判定「これでいい」（2026-12-08）**。24 秒 1 本のまま v5 で使う。録音の足し増しは今は要らない
 
 ## 使っている案件
 
