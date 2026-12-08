@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import threading
 
 import pytest
@@ -21,6 +22,11 @@ class FakeRuntime:
         self.requests = []
         self.texts: list[str] = []
         self.thread_ids: list[int] = []
+        self.batch_sizes: list[int] = []
+
+    def synthesize_batch(self, reqs, *, log_fn=None):
+        self.batch_sizes.append(len(reqs))
+        return [self.synthesize(r, log_fn=log_fn) for r in reqs]
 
     def synthesize(self, req, *, log_fn=None):
         self.requests.append(req)
@@ -102,6 +108,17 @@ def test_health_does_not_load_model(tmp_path, monkeypatch):
     assert body["voices"]["dir_exists"] is True
     assert body["defaults"]["chunk_min_chars"] == main.settings.default_chunk_min_chars
     assert body["defaults"]["first_sentence_chunk_min_chars"] is None
+
+
+def test_health_reports_batching_settings(monkeypatch):
+    monkeypatch.setattr(main, "runtime_manager", FakeRuntimeManager())
+    monkeypatch.setattr(main.settings, "max_batch_size", 4)
+    monkeypatch.setattr(main.settings, "batch_wait_ms", 15.0)
+
+    body = TestClient(main.app).get("/health").json()
+
+    assert body["runtime"]["max_batch_size"] == 4
+    assert body["runtime"]["batch_wait_ms"] == 15.0
 
 
 def test_models_lists_configured_model():
@@ -464,22 +481,214 @@ def test_speech_returns_400_when_lora_adapter_is_missing(monkeypatch):
     assert "LoRA adapter directory not found" in response.json()["error"]["message"]
 
 
-def test_speech_returns_400_when_lora_conflicts_with_compile(monkeypatch):
-    runtime = FakeRuntime(exc=RuntimeError("Dynamic LoRA loading is not compatible"))
+def _speech(monkeypatch, body: dict):
+    runtime = FakeRuntime()
     monkeypatch.setattr(main, "runtime_manager", FakeRuntimeManager(runtime=runtime))
-
     response = TestClient(main.app).post(
-        "/v1/audio/speech",
-        json={
-            "model": "irodori-tts",
-            "input": "こんにちは。",
+        "/v1/audio/speech", json={"model": "irodori-tts", "input": "こんにちは。", **body}
+    )
+    return response, runtime
+
+
+def test_speech_passes_v5_conditions_and_guidance_to_the_request(monkeypatch):
+    response, runtime = _speech(
+        monkeypatch,
+        {
             "voice": "none",
-            "irodori": {"lora_adapter": "/models/adapters/speaker-a"},
+            "irodori": {
+                "voice_caption": "落ち着いた大人の男性の声。",
+                "style_caption": "明るく元気に話す。",
+                "cfg_scale_voice": 2.0,
+                "cfg_scale_style": 4.0,
+                "cfg_scale_tag": 6.0,
+                "cfg_min_t_tag": 0.6,
+                "speaker_uncond_mode": "noise",
+                "max_voice_len": 64,
+                "max_style_len": 32,
+            },
         },
     )
 
+    assert response.status_code == 200
+    request = runtime.requests[0]
+    assert request.voice_caption == "落ち着いた大人の男性の声。"
+    assert request.style_caption == "明るく元気に話す。"
+    assert (request.cfg_scale_voice, request.cfg_scale_style, request.cfg_scale_tag) == (2, 4, 6)
+    assert request.cfg_min_t_tag == 0.6
+    assert request.cfg_min_t_voice == main.SamplingRequest(text="").cfg_min_t_voice
+    assert request.speaker_uncond_mode == "noise"
+    assert (request.max_voice_len, request.max_style_len) == (64, 32)
+    assert request.uses_speaker is False
+
+
+def test_speech_guidance_defaults_follow_the_settings(monkeypatch):
+    monkeypatch.setattr(main.settings, "default_cfg_scale_style", 1.5)
+
+    response, runtime = _speech(monkeypatch, {"voice": "none"})
+
+    assert response.status_code == 200
+    request = runtime.requests[0]
+    assert request.cfg_scale_style == 1.5
+    assert request.cfg_scale_voice == main.settings.default_cfg_scale_voice
+    assert request.cfg_scale_tag == main.settings.default_cfg_scale_tag
+    # Unset: the request leaves the limit to the checkpoint.
+    assert request.max_seconds is None
+
+
+@pytest.mark.parametrize(
+    ("option", "replacement"),
+    [
+        ("caption", "voice_caption"),
+        ("cfg_scale_caption", "cfg_scale_voice"),
+        ("max_caption_len", "max_voice_len"),
+        ("cfg_scale", "cfg_scale_"),
+    ],
+)
+@pytest.mark.parametrize("nested", [True, False])
+def test_speech_rejects_options_removed_in_v5(monkeypatch, option, replacement, nested):
+    value = "明るい声" if option == "caption" else 3
+    body = {"irodori": {option: value}} if nested else {option: value}
+
+    response, runtime = _speech(monkeypatch, {"voice": "none", **body})
+
     assert response.status_code == 400
-    assert "Dynamic LoRA loading is not compatible" in response.json()["error"]["message"]
+    message = response.json()["error"]["message"]
+    assert option in message and replacement in message
+    assert runtime.requests == []
+
+
+def test_speech_rejects_the_joint_guidance_mode(monkeypatch):
+    response, runtime = _speech(
+        monkeypatch, {"voice": "none", "irodori": {"cfg_guidance_mode": "joint"}}
+    )
+
+    assert response.status_code == 422
+    assert runtime.requests == []
+
+
+def test_voice_caption_replaces_the_default_voice_but_not_a_requested_one(tmp_path, monkeypatch):
+    (tmp_path / "speaker.wav").write_bytes(b"fake")
+    monkeypatch.setattr(main.settings, "default_voice", "speaker")
+    monkeypatch.setattr(main, "voice_registry", VoiceRegistry(main.settings))
+    caption = {"irodori": {"voice_caption": "若い女性の明るい声。"}}
+
+    response, runtime = _speech(monkeypatch, caption)
+    assert response.status_code == 200
+    assert runtime.requests[0].uses_speaker is False
+
+    # Without a caption the default voice applies.
+    response, runtime = _speech(monkeypatch, {})
+    assert runtime.requests[0].ref_wav == str(tmp_path / "speaker.wav")
+
+    # A requested voice is kept, so the runtime can report the conflict.
+    response, runtime = _speech(monkeypatch, {"voice": "speaker", **caption})
+    assert runtime.requests[0].ref_wav == str(tmp_path / "speaker.wav")
+    assert runtime.requests[0].voice_caption == "若い女性の明るい声。"
+
+
+def test_speech_continuation_reaches_the_request_and_is_not_chunked(monkeypatch):
+    text = "一つ目の文です。二つ目の文です。三つ目の文です。"
+
+    response, runtime = _speech(
+        monkeypatch,
+        {
+            "input": text,
+            "voice": "none",
+            "irodori": {
+                "original_text": "前の文です。",
+                "continuation_wav": "/audio/previous.wav",
+                "chunk_min_chars": 1,
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    assert runtime.texts == [text]
+    assert runtime.requests[0].original_text == "前の文です。"
+    assert runtime.requests[0].continuation_wav == "/audio/previous.wav"
+
+
+def test_chunking_keeps_free_form_tags_whole_and_rebalances_scoped_tags():
+    def split(text, min_chars=1):
+        return main._split_text_for_speech(text, min_chars=min_chars)
+
+    # No split at the comma inside a free-form tag.
+    assert split("[calm, matter-of-fact]手続きは以上です。[pause]次です。") == [
+        "[calm, matter-of-fact]手続きは以上です。",
+        "[pause]次です。",
+    ]
+    # A scope that is open at a split is closed there and reopened in the next chunk.
+    assert split("はい。<whisper>ここだけ。秘密だよ。</whisper>またね。") == [
+        "はい。",
+        "<whisper>ここだけ。</whisper>",
+        "<whisper>秘密だよ。</whisper>",
+        "またね。",
+    ]
+    assert split("<soft><emphasis>あ。い。</emphasis>う。</soft>え。") == [
+        "<soft><emphasis>あ。</emphasis></soft>",
+        "<soft><emphasis>い。</emphasis></soft>",
+        "<soft>う。</soft>",
+        "え。",
+    ]
+    # An opening tag without its closing tag applies to the rest of the text.
+    assert split("<whisper>一つ。二つ。") == [
+        "<whisper>一つ。</whisper>",
+        "<whisper>二つ。</whisper>",
+    ]
+    # A stray bracket is ordinary text.
+    assert split("一つ[。二つ。") == ["一つ[。", "二つ。"]
+    # Tags without text after them stay with the text before them.
+    assert split("一つ。二つ。[soft breathy giggle]") == ["一つ。", "二つ。[soft breathy giggle]"]
+    # A long scoped passage is still split into chunks.
+    long_text = "<whisper>" + "これは長い文章の一文です。" * 100 + "</whisper>"
+    chunks = split(long_text, min_chars=80)
+    assert len(chunks) == 15
+    assert all(c.startswith("<whisper>") and c.endswith("</whisper>") for c in chunks)
+    assert "".join(c.removeprefix("<whisper>").removesuffix("</whisper>") for c in chunks) == (
+        "これは長い文章の一文です。" * 100
+    )
+
+
+def test_max_seconds_null_selects_the_checkpoint_limit_over_the_server_default(monkeypatch):
+    monkeypatch.setattr(main.settings, "default_max_seconds", 10.0)
+
+    response, runtime = _speech(monkeypatch, {"voice": "none"})
+    assert runtime.requests[0].max_seconds == 10.0
+
+    response, runtime = _speech(monkeypatch, {"voice": "none", "irodori": {"max_seconds": None}})
+    assert response.status_code == 200
+    assert runtime.requests[0].max_seconds is None
+
+
+def test_removed_option_is_rejected_even_when_the_other_spelling_is_null(monkeypatch):
+    response, runtime = _speech(
+        monkeypatch, {"voice": "none", "caption": "明るい声", "irodori": {"caption": None}}
+    )
+
+    assert response.status_code == 400
+    assert runtime.requests == []
+
+
+def test_voice_alias_with_no_ref_and_a_reference_is_rejected(tmp_path, monkeypatch):
+    (tmp_path / "speaker.wav").write_bytes(b"fake")
+    (tmp_path / "voices.json").write_text(
+        json.dumps({"mixed": {"no_ref": True, "ref_wav": "speaker.wav"}}), encoding="utf-8"
+    )
+    monkeypatch.setattr(main, "voice_registry", VoiceRegistry(main.settings))
+
+    response, runtime = _speech(monkeypatch, {"voice": "mixed"})
+
+    assert response.status_code == 400
+    assert "no_ref" in response.json()["error"]["message"]
+    assert runtime.requests == []
+
+
+def test_chunking_does_not_count_tags_as_length():
+    # Six spoken characters per sentence: the tags must not make the first chunk long enough.
+    text = "[soft breathy giggle]こんにちは。<emphasis>元気</emphasis>ですか。"
+
+    assert main._split_text_for_speech(text, min_chars=7) == [text]
+    assert len(main._split_text_for_speech(text, min_chars=6)) == 2
 
 
 def test_speech_uses_uploaded_voice_and_returns_headers(tmp_path, monkeypatch):
@@ -643,6 +852,39 @@ def test_speech_returns_503_when_synthesis_queue_times_out(monkeypatch):
     assert runtime.texts == []
 
 
+def test_speech_returns_503_when_batch_queue_times_out(monkeypatch):
+    runtime = FakeRuntime()
+    monkeypatch.setattr(main, "runtime_manager", FakeRuntimeManager(runtime=runtime))
+    monkeypatch.setattr(main.settings, "max_batch_size", 4)
+    monkeypatch.setattr(main.settings, "synthesis_wait_timeout", 0.0)
+
+    response = TestClient(main.app).post(
+        "/v1/audio/speech",
+        json={"model": "irodori-tts", "input": "こんにちは。", "voice": "none"},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["error"]["message"] == (
+        "Synthesis queue is full. Retry after a moment. timeout=0.0s"
+    )
+    assert runtime.texts == []
+
+
+def test_speech_batch_mode_serves_requests_on_separate_event_loops(monkeypatch):
+    runtime = FakeRuntime()
+    monkeypatch.setattr(main, "runtime_manager", FakeRuntimeManager(runtime=runtime))
+    monkeypatch.setattr(main.settings, "max_batch_size", 4)
+    monkeypatch.setattr(main.settings, "synthesis_wait_timeout", 1.0)
+    client = TestClient(main.app)
+    body = {"model": "irodori-tts", "input": "こんにちは。", "voice": "none"}
+
+    # Without a context manager, TestClient runs each request on a new event loop.
+    first = client.post("/v1/audio/speech", json=body)
+    second = client.post("/v1/audio/speech", json=body)
+
+    assert (first.status_code, second.status_code) == (200, 200)
+
+
 def test_speech_stream_format_sse_returns_queue_timeout_as_error_event(monkeypatch):
     runtime = FakeRuntime()
     monkeypatch.setattr(main, "runtime_manager", FakeRuntimeManager(runtime=runtime))
@@ -723,7 +965,7 @@ def test_speech_stream_format_sse_releases_slot_before_yielding_chunk(monkeypatc
 
     async def run_test():
         response = main._stream_speech_response(
-            main.SamplingRequest(text="こんにちは。", no_ref=True),
+            main.SamplingRequest(text="こんにちは。"),
             ["こんにちは。"],
             "wav",
             0.0,
@@ -763,7 +1005,7 @@ def test_speech_stream_format_sse_holds_slot_until_cancelled_synthesis_finishes(
         monkeypatch.setattr(main, "runtime_manager", FakeRuntimeManager(runtime=SlowRuntime()))
 
         response = main._stream_speech_response(
-            main.SamplingRequest(text="こんにちは。", no_ref=True),
+            main.SamplingRequest(text="こんにちは。"),
             ["こんにちは。"],
             "wav",
             0.0,
@@ -841,6 +1083,38 @@ def test_speech_chunking_splits_only_after_min_chars(monkeypatch):
     assert len(runtime.texts) == 2
     assert runtime.texts[0].endswith("。")
     assert runtime.texts[1] == "最後です。"
+    assert runtime.batch_sizes == []
+
+
+def test_speech_batches_chunks_when_batching_is_enabled(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger=main.logger.name)
+    runtime = FakeRuntime()
+    monkeypatch.setattr(main, "runtime_manager", FakeRuntimeManager(runtime=runtime))
+    monkeypatch.setattr(main.settings, "max_batch_size", 4)
+
+    response = TestClient(main.app).post(
+        "/v1/audio/speech",
+        json={
+            "model": "irodori-tts",
+            "input": "一つ目です。二つ目の文です。三つ目の長い文です。",
+            "voice": "none",
+            "response_format": "pcm",
+            "irodori": {"chunking_enabled": True, "chunk_min_chars": 1},
+        },
+    )
+
+    assert response.status_code == 200
+    assert runtime.texts == ["一つ目です。", "二つ目の文です。", "三つ目の長い文です。"]
+    assert runtime.batch_sizes == [3]
+    assert len(response.content) == 2 * (6 + 8 + 10) * 10
+    assert [m for m in caplog.messages if m.startswith("speech chunk ")] == [
+        "speech chunk 1/3 started: chars=6",
+        "speech chunk 2/3 started: chars=8",
+        "speech chunk 3/3 started: chars=10",
+        "speech chunk 1/3 completed: audio_seconds=0.06",
+        "speech chunk 2/3 completed: audio_seconds=0.08",
+        "speech chunk 3/3 completed: audio_seconds=0.10",
+    ]
 
 
 def test_speech_chunking_uses_first_sentence_min_chars_only_for_first_split(monkeypatch):
@@ -974,6 +1248,61 @@ def test_speech_stream_format_sse_emits_each_chunk(monkeypatch):
     assert events[0][1]["index"] == 0
     assert events[1][1]["index"] == 1
     assert events[2][1] == {"chunks": 2}
+
+
+def test_speech_stream_format_sse_in_batch_mode_emits_each_chunk(monkeypatch):
+    runtime = FakeRuntime()
+    monkeypatch.setattr(main, "runtime_manager", FakeRuntimeManager(runtime=runtime))
+    monkeypatch.setattr(main.settings, "max_batch_size", 4)
+
+    response = TestClient(main.app).post(
+        "/v1/audio/speech",
+        json={
+            "model": "irodori-tts",
+            "input": "一つ目です。二つ目の文です。",
+            "voice": "none",
+            "stream_format": "sse",
+            "irodori": {"chunking_enabled": True, "chunk_min_chars": 1},
+        },
+    )
+
+    assert response.status_code == 200
+    events = sse_events(response.text)
+    assert [event for event, _data in events] == ["audio_chunk", "audio_chunk", "done"]
+    assert [data["text"] for _event, data in events[:2]] == ["一つ目です。", "二つ目の文です。"]
+    assert events[2][1] == {"chunks": 2}
+    assert runtime.batch_sizes == [1, 1]
+
+
+def test_speech_stream_format_sse_in_batch_mode_returns_runtime_error_event(monkeypatch):
+    runtime = FakeRuntime(exc=RuntimeError("boom"))
+    monkeypatch.setattr(main, "runtime_manager", FakeRuntimeManager(runtime=runtime))
+    monkeypatch.setattr(main.settings, "max_batch_size", 4)
+
+    response = TestClient(main.app).post(
+        "/v1/audio/speech",
+        json={
+            "model": "irodori-tts",
+            "input": "こんにちは。",
+            "voice": "none",
+            "stream_format": "sse",
+        },
+    )
+
+    assert response.status_code == 200
+    assert sse_events(response.text) == [
+        (
+            "error",
+            {
+                "error": {
+                    "message": "boom",
+                    "type": "server_error",
+                    "param": None,
+                    "code": "stream_error",
+                }
+            },
+        )
+    ]
 
 
 def test_speech_chunking_skips_when_seconds_is_explicit(monkeypatch):
