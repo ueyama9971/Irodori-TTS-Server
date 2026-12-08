@@ -3,11 +3,11 @@
 |---|---|
 | slug | internal-irodori-tts |
 | 案件 | Irodori-TTS — 音声合成基盤 |
-| 状態 | 🟢 動いている |
-| 手番 | 自分 |
-| 残り | 用途が決まった: PJ-ARIMA の日本語ナレーション（あしさんの声・`ashi` 登録済）。工程は PJ-ARIMA 側に作る。本 repo は声を返すだけ |
-| 次の一手 | PJ-ARIMA 側で実装計画 → /plan-review → 実装。本 repo は `start_server.ps1` を別ターミナルで上げておくだけ。当たりが悪ければ 60 秒前後を録って登録し直す |
-| 更新 | 2026-09-15 |
+| 状態 | 🟡 v5 に更新・使う側の追従待ち |
+| 手番 | あしさん（v5 の `ashi` の試聴）／使う側（speech-conductor・higgsfield の `caption` 置き換え） |
+| 残り | v5-Small に上げた（2026-12-08）。`irodori.caption` は 400 になったので、speech-conductor と higgsfield の Shorts の囁き声は使う側を直すまで止まる。PJ-ARIMA は通るが声が変わる |
+| 次の一手 | あしさんが `.scratch/v5-upgrade/v5_ashi*.wav` を聴いて判定 → 使う側の repo で `caption` → `voice_caption` / `style_caption`、絵文字 → タグに置き換え。だめなら setup-windows.md §7 の手順で v4.1 に戻す |
+| 更新 | 2026-12-08 |
 <!-- myae:end -->
 
 # Progress
@@ -16,22 +16,23 @@
 
 ## 現在地
 
-Windows / RTX 5070 Ti でローカル動作。OpenAI 互換 API（`127.0.0.1:8088`）から WAV が取れる（2026-09-14 黒子実測）。
-導入記録は [docs/setup-windows.md](docs/setup-windows.md)、即時参照は [HANDOFF.md](HANDOFF.md)。
+**2026-12-08 に v4.1-Small → v5-Small へ更新した。** 本体・Server とも upstream を merge（`9dc58fb`・`3673cf8`）、
+`.env` のモデルを v5-Small に。OpenAI 互換 API（`127.0.0.1:8088`）から `ashi` で WAV 取得（48 kHz mono・B10 で 3.36 秒）、
+`caption` が 400 になることも実測。記録と戻し方は [docs/setup-windows.md](docs/setup-windows.md) §7。
 
-**用途は決まった（2026-09-15）**: PJ-ARIMA（有田焼 180 秒映像）の日本語テロップを、あしさんの声で読み上げて音あり版を作る。
-声 `ashi` は登録済み（[docs/voices.md](docs/voices.md)・B10 で 4.44 秒／窓 5 秒・あしさん判定「いい感じ」）。
-設計書は PJ-ARIMA 側 `docs/specs/2026-09-15-narration-tts-design.md`。**本 repo はコードを触らない。**
-ComfyUI 計画の「段階 4」は「ComfyUI ノードではなく外部サーバー」で前提解消。
+声 `ashi` は登録済みのまま（[docs/voices.md](docs/voices.md)）。v4.1 での「いい感じ」は v5 では未判定。
 
 ## 次にやること
 
-1. **PJ-ARIMA 側で進める**（実装計画 → `/plan-review` → 実装）。本 repo でやることは `start_server.ps1` を**別ターミナルで**上げておくだけ。
-   エージェントの背景タスクで上げるとセッション終了で死ぬ
-2. 声の当たりが悪ければ、60 秒前後の録音を `voices/ashi/` に足して `voices.json` の `ref_wavs` に追加（合計 120 秒まで）。サーバー再起動で反映
-3. ComfyUI 側の `Progress.md`「段階 4 の前提が未確認」を「外部サーバー・PJ-ARIMA で使用中」に書き換える（ComfyUI のセッションで）
+1. **あしさんが v5 の `ashi` を聴く**（`.scratch/v5-upgrade/v5_ashi.wav`・`v5_ashi_tag.wav`。比較は v4.1 の `outputs_probe_ashi.wav`）。
+   読み終わりが切れていないか（尻の無音がほぼ無い）も耳で見る
+2. **使う側を v5 に合わせる**（各 repo のセッションで）
+   - speech-conductor: `backends/irodori.py` の `caption` → 参照音声の話者は `style_caption`、`none` は `voice_caption`。`cues.py` の絵文字 → タグ
+   - higgsfield: `scripts/shorts_voice.py` の `caption` → `voice_caption`、👂 → `<whisper>…</whisper>`
+   - PJ-ARIMA: 送る項目は通る。作り直すなら v4.1 の取りと混ぜない。契約の無音の実測値（頭 0.4〜0.8 秒）が v5 では約 0.25 秒
+3. 似かたが足りなければ 30 秒以上になるよう録音を足して `voices.json` の `ref_wavs` に並べる
 
 ## 未解決
 
-- `test_api_output*.wav`・`outputs_probe_ashi*.wav` が repo 直下に転がっている（gitignore 対象）。`outputs/` へ寄せるかは未決
-- 参照音声を足したときの当たりの変化は未実測（24 秒で足りている）
+- 尻の無音がほぼ無い（−45 dB）。読み終わりが切れているかは耳で未確認
+- `test_api_output*.wav`・`outputs_probe_ashi*.wav`・`server_*.log`（2026-09-15 の起動ログ）が repo 直下に転がっている（gitignore 対象・未追跡）
