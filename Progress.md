@@ -3,7 +3,7 @@
 |---|---|
 | slug | internal-irodori-tts |
 | 案件 | Irodori-TTS — 音声合成基盤 |
-| 状態 | 🟢 v5 で稼働（使う側も追従済み） |
+| 状態 | 🟢 動いている（v5・使う側も追従済み） |
 | 手番 | 自分（使うときに `start_server.ps1` を上げるだけ） |
 | 残り | v5-Small に上げた（2026-12-08）。speech-conductor（12-09）・higgsfield（12-08）は v5 の API に追従済み。PJ-ARIMA は通るが声が変わる（作り直すとき v4.1 の取りと混ぜない） |
 | 次の一手 | 本 repo は `start_server.ps1` を別ターミナルで上げておくだけ。PJ-ARIMA の契約の無音の実測値は PJ-ARIMA 側で測り直す |
