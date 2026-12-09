@@ -26,7 +26,7 @@
 
 1. ~~あしさんが v5 の `ashi` を聴く~~ → 「これでいい」（2026-12-08）
 2. **使う側を v5 に合わせる**（各 repo のセッションで）
-   - ~~speech-conductor~~ → 済み（speech-conductor `f72391b`・送るときに `style_caption` / `voice_caption` へ振り分け、cue は v5 のタグに）
+   - ~~speech-conductor~~ → 済み（speech-conductor `f72391b`・送るときに `style_caption` / `voice_caption` へ振り分け、cue は v5 のタグに。台本の `tone` も行頭タグとして渡す `66a3897`・あしさん判定で確定）
    - ~~higgsfield: `scripts/shorts_voice.py`~~ → 済み（higgsfield `ae1e441d`・`<whisper>[breathy, wistful]…</whisper>`＋Voice/Style caption）
    - PJ-ARIMA: 送る項目は通る。作り直すなら v4.1 の取りと混ぜない。契約の無音の実測値（頭 0.4〜0.8 秒）が v5 では約 0.25 秒
 3. 似かたが足りないと感じたら、30 秒以上になるよう録音を足して `voices.json` の `ref_wavs` に並べる（今は不要）
